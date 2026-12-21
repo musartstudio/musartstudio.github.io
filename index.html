@@ -264,8 +264,7 @@
         settled = true;
         clearTimeout(timer);
         try {
-          mctx.fillStyle = '#000';
-          mctx.fillRect(0, 0, 360, 640);
+          mctx.clearRect(0, 0, 360, 640);
           if (results && results.segmentationMask) {
             mctx.drawImage(results.segmentationMask, 0, 0, 360, 640);
           }
@@ -287,13 +286,28 @@
     const mw = 360;
     const mh = 640;
     const md = mctx.getImageData(0, 0, mw, mh).data;
-    const mask = new Uint8Array(mw * mh);
+    const mask = new Float32Array(mw * mh);
+    // MediaPipe returns the mask as a red-tinted image with the real mask in
+    // the alpha channel; older builds return an opaque grayscale mask.
+    let alphaMin = 255;
+    let alphaMax = 0;
     for (let i = 0; i < mw * mh; i++) {
-      const r = md[i * 4];
-      const g = md[i * 4 + 1];
-      const b = md[i * 4 + 2];
-      const v = 0.299 * r + 0.587 * g + 0.114 * b;
-      mask[i] = v > 110 ? 1 : 0;
+      const a = md[i * 4 + 3];
+      if (a < alphaMin) alphaMin = a;
+      if (a > alphaMax) alphaMax = a;
+    }
+    const useAlpha = alphaMin < 250;
+    for (let i = 0; i < mw * mh; i++) {
+      let v;
+      if (useAlpha) {
+        v = md[i * 4 + 3] / 255;
+      } else {
+        const r = md[i * 4];
+        const g = md[i * 4 + 1];
+        const b = md[i * 4 + 2];
+        v = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      }
+      mask[i] = v;
     }
 
     function maskAtSmall(sx, sy) {
