@@ -35,7 +35,7 @@
   #make { background: #e8a333; border-color: #ffd185; color: #171006; }
   #dl { display: none; background: #2f8f62; border-color: #6ed3a2; }
   #stage { flex: 1; min-height: 0; width: 100%; display: flex; justify-content: center; align-items: center; overflow: hidden; padding: 6px 0; }
-  #film {
+  #film, #result {
     display: block;
     height: 100%;
     width: auto;
@@ -46,6 +46,8 @@
     border-radius: 14px;
     box-shadow: 0 12px 50px rgba(0,0,0,0.6);
   }
+  #result { display: none; }
+  #result.show { display: block; }
   #status {
     width: 100%;
     min-height: 22px;
@@ -87,6 +89,7 @@
 
 <div id="stage">
   <canvas id="film" width="720" height="1280" aria-label="فیلم ساخته‌شده از عکس"></canvas>
+  <video id="result" playsinline controls preload="metadata" aria-label="ویدیوی ساخته‌شده"></video>
 </div>
 
 <div id="status">عکس اسکرین‌شات را انتخاب کن؛ فیلم از خود عکس واقعی ساخته می‌شود — بلند می‌شود و لباس عوض می‌کند.</div>
@@ -117,6 +120,7 @@
   const playBtn = document.getElementById('play');
   const makeBtn = document.getElementById('make');
   const dlLink = document.getElementById('dl');
+  const resultVideo = document.getElementById('result');
   const statusEl = document.getElementById('status');
   const hintEl = document.getElementById('hint');
   const closeHint = document.getElementById('closeHint');
@@ -139,6 +143,7 @@
   let recorder = null;
   let recordChunks = [];
   let recordStopTimer = null;
+  let recordedUrl = null;
 
   let bodyX = 360;
   let bodyTop = 120;
@@ -943,29 +948,54 @@
     filmRaf = requestAnimationFrame(step);
   }
 
+  function showCanvasView() {
+    resultVideo.pause();
+    resultVideo.classList.remove('show');
+    filmCanvas.style.display = '';
+  }
+
+  function clearResultVideo() {
+    showCanvasView();
+    resultVideo.removeAttribute('src');
+    try { resultVideo.load(); } catch (_) {}
+    if (recordedUrl) {
+      try { URL.revokeObjectURL(recordedUrl); } catch (_) {}
+      recordedUrl = null;
+    }
+  }
+
   function downloadRecorded(chunks, type) {
     const blob = new Blob(chunks, { type });
     const ext = type.includes('mp4') ? 'mp4' : 'webm';
     const filename = 'roya-uncensored.' + ext;
     const url = URL.createObjectURL(blob);
+    if (recordedUrl) {
+      try { URL.revokeObjectURL(recordedUrl); } catch (_) {}
+    }
+    recordedUrl = url;
 
     dlLink.href = url;
     dlLink.download = filename;
     dlLink.textContent = ext === 'mp4' ? 'دانلود ویدیو (MP4)' : 'دانلود ویدیو';
     dlLink.style.display = 'inline-block';
 
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    // Play the finished video right inside the page (iOS Safari does not
+    // reliably download blob links; navigating to one looked like a paused film).
+    resultVideo.src = url;
+    resultVideo.muted = true;
+    resultVideo.classList.add('show');
+    filmCanvas.style.display = 'none';
+    try {
+      const p = resultVideo.play();
+      if (p && p.catch) p.catch(() => {});
+    } catch (_) {}
   }
 
   function recordAndPlay() {
     if (!prepared || playing || recording) return;
     cancelAnimationFrame(filmRaf);
+    showCanvasView();
+    dlLink.style.display = 'none';
     drawFilm(0);
 
     if (!window.MediaRecorder || !filmCanvas.captureStream) {
@@ -1016,7 +1046,7 @@
       if (recordChunks.length) {
         const type = (recorder && recorder.mimeType) || mime || 'video/webm';
         downloadRecorded(recordChunks, type);
-        setStatus('ویدیو ذخیره شد ✓ — اگر دانلود خودکار نشد، دکمهٔ سبز «دانلود ویدیو» را بزن');
+        setStatus('فیلم آماده شد ✓ — همین‌جا پخش می‌شود؛ برای ذخیره «دانلود ویدیو» را بزن');
       } else {
         setStatus('ضبط خالی شد؛ دوباره امتحان کن');
       }
@@ -1087,6 +1117,7 @@
       try { recorder.stop(); } catch (_) {}
     }
     clearTimeout(recordStopTimer);
+    clearResultVideo();
     playBtn.disabled = true;
     makeBtn.disabled = true;
     dlLink.style.display = 'none';
@@ -1162,6 +1193,7 @@
 
   playBtn.addEventListener('click', () => {
     if (!prepared || recording) return;
+    showCanvasView();
     startPlayback(false);
   });
 
