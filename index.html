@@ -89,7 +89,7 @@
   <canvas id="film" width="720" height="1280" aria-label="فیلم ساخته‌شده از عکس"></canvas>
 </div>
 
-<div id="status">عکس اسکرین‌شات را انتخاب کن؛ فیلم از خود عکس واقعی ساخته می‌شود.</div>
+<div id="status">عکس اسکرین‌شات را انتخاب کن؛ فیلم از خود عکس واقعی ساخته می‌شود — بلند می‌شود و لباس عوض می‌کند.</div>
 
 <div id="hint">
   <div>برای ساخت فیلم، عکس را باز کن و <b>«انتخاب عکس»</b> را بزن. اگر پیکر جدا نشد، صفحه را دوباره باز کن.</div>
@@ -105,7 +105,7 @@
 
   const FILM_W = 720;
   const FILM_H = 1280;
-  const FILM_DURATION = 12;
+  const FILM_DURATION = 15.4;
 
   const filmCanvas = document.getElementById('film');
   const fctx = filmCanvas.getContext('2d');
@@ -125,6 +125,7 @@
   let personCanvas = null;
   let skinCanvas = null;
   let dressCanvas = null;
+  let newOutfitCanvas = null;
   let roomBg = null;
   let bathBg = null;
   let noiseCanvas = null;
@@ -398,6 +399,28 @@
     sctx2.putImageData(simg, 0, 0);
     dctx.putImageData(dimg, 0, 0);
 
+    // New outfit: the real dress pixels from the photo, recolored as a fresh
+    // garment so the dress keeps its real folds, shading and silhouette.
+    const oc = makeCanvas(FILM_W, FILM_H);
+    const octx = oc.getContext('2d');
+    octx.drawImage(dc, 0, 0);
+    const oimg = octx.getImageData(0, 0, FILM_W, FILM_H);
+    const od = oimg.data;
+    for (let i = 0; i < od.length; i += 4) {
+      const a = od[i + 3];
+      if (a < 8) {
+        od[i + 3] = 0;
+        continue;
+      }
+      const luma = 0.299 * od[i] + 0.587 * od[i + 1] + 0.114 * od[i + 2];
+      const shade = clamp(0.45 + 1.0 * (luma / 175), 0.3, 1.55);
+      od[i] = clamp(196 * shade + luma * 0.08, 0, 255);
+      od[i + 1] = clamp(44 * shade + luma * 0.03, 0, 255);
+      od[i + 2] = clamp(78 * shade + luma * 0.045, 0, 255);
+      od[i + 3] = a;
+    }
+    octx.putImageData(oimg, 0, 0);
+
     // Subtle body shading on the uncensored skin layer, clipped to the person.
     const shadeCtx = sc.getContext('2d');
     shadeCtx.save();
@@ -454,7 +477,7 @@
 
     shadeCtx.restore();
 
-    return { person: pc, skin: sc, dress: dc };
+    return { person: pc, skin: sc, dress: dc, newOutfit: oc };
   }
 
   // ---------------------------------------------------------------------------
@@ -640,14 +663,17 @@
   }
 
   function drawRoomScene(t) {
-    // 0 - 0.8 fade in; she starts to rise at 0.8; dress falls from 2.7.
-    const lift = ease(seg(t, 0.8, 2.75));
-    const undress = ease(seg(t, 2.75, 4.25));
+    // She gets up (0.7-2.6), the dress falls off (2.6-4.05), then a new outfit
+    // slides up and onto her body (4.55-6.15) and settles (6.15-7.3).
+    const lift = ease(seg(t, 0.7, 2.6));
+    const undress = ease(seg(t, 2.6, 4.05));
+    const redress = ease(seg(t, 4.55, 6.15));
+    const settle = ease(seg(t, 6.15, 7.3));
 
     fctx.drawImage(roomBg, 0, 0);
 
     // slow cinematic push in and dark overlay
-    const zoom = 1.03 + 0.03 * ease(seg(t, 0, 4.5));
+    const zoom = 1.03 + 0.03 * ease(seg(t, 0, 7.1));
     fctx.save();
     fctx.translate(360, 640);
     fctx.scale(zoom, zoom);
@@ -669,7 +695,7 @@
     const ay = 1180;
     fctx.save();
     fctx.translate(ax, ay - lift * 105);
-    const sx = 1 - 0.03 * lift;
+    const sx = 1 - 0.03 * lift + 0.012 * settle;
     const sy = 1 + 0.07 * lift;
     fctx.scale(sx, sy);
     fctx.translate(-ax, -ay);
@@ -682,7 +708,7 @@
       // The real dress pixels slide down and off the body.
       const fall = undress;
       fctx.save();
-      fctx.globalAlpha = 1 - fall * 0.86;
+      fctx.globalAlpha = 1 - fall;
       fctx.translate(0, fall * 470);
       fctx.translate(ax, 1080);
       fctx.rotate(0.03 * fall);
@@ -690,8 +716,8 @@
       fctx.drawImage(dressCanvas, 0, 0);
       fctx.restore();
 
-      // Dress pile on the floor.
-      const pile = ease(seg(fall, 0.55, 1));
+      // Old dress pile on the floor, fading as the new outfit goes on.
+      const pile = ease(seg(fall, 0.55, 1)) * (1 - redress);
       if (pile > 0.002) {
         fctx.save();
         fctx.globalAlpha = pile * 0.86;
@@ -699,6 +725,33 @@
         fctx.scale(1, 0.16);
         fctx.drawImage(dressCanvas, 0, 0);
         fctx.restore();
+      }
+
+      // The new outfit (recolored real fabric) slides up onto the body.
+      if (redress > 0.002 && newOutfitCanvas) {
+        const rise = 1 - redress;
+        fctx.save();
+        fctx.globalAlpha = ease(seg(t, 4.6, 5.2));
+        fctx.translate(0, rise * 620);
+        fctx.translate(ax, 1080);
+        fctx.rotate(-0.025 * rise);
+        fctx.translate(-ax, -1080);
+        fctx.drawImage(newOutfitCanvas, 0, 0);
+        fctx.restore();
+      }
+
+      // A soft highlight as the new outfit settles into place.
+      const glint = ease(seg(t, 5.85, 6.2)) * (1 - ease(seg(t, 6.2, 6.9)));
+      if (glint > 0.002) {
+        const gy = neckCut + (bodyBottom - neckCut) * 0.3;
+        const gr = Math.max(90, (bodyBottom - neckCut) * 0.42);
+        const g = fctx.createRadialGradient(ax, gy, 10, ax, gy, gr);
+        g.addColorStop(0, `rgba(255, 232, 236, ${0.16 * glint})`);
+        g.addColorStop(1, 'rgba(255, 232, 236, 0)');
+        fctx.fillStyle = g;
+        fctx.beginPath();
+        fctx.arc(ax, gy, gr, 0, Math.PI * 2);
+        fctx.fill();
       }
     }
     fctx.restore();
@@ -718,9 +771,9 @@
   }
 
   function drawBathroomScene(t) {
-    const appear = ease(seg(t, 4.65, 5.35));
-    const water = ease(seg(t, 4.9, 5.7)) * (1 - ease(seg(t, 9.8, 10.5)));
-    const steam = ease(seg(t, 5.0, 6.0)) * (1 - ease(seg(t, 9.9, 10.6)));
+    const appear = ease(seg(t, 7.35, 8.15));
+    const water = ease(seg(t, 7.75, 8.55)) * (1 - ease(seg(t, 12.5, 13.25)));
+    const steam = ease(seg(t, 7.85, 8.9)) * (1 - ease(seg(t, 12.6, 13.35)));
 
     fctx.drawImage(bathBg, 0, 0);
 
@@ -795,22 +848,22 @@
       return;
     }
 
-    if (t < 4.7) {
+    if (t < 7.4) {
       drawRoomScene(t);
     } else {
       drawBathroomScene(t);
     }
 
     // white steamy flash between scenes
-    const flash = ease(seg(t, 4.25, 4.7)) * (1 - ease(seg(t, 4.7, 5.3)));
+    const flash = ease(seg(t, 6.9, 7.4)) * (1 - ease(seg(t, 7.4, 8.1)));
     if (flash > 0.002) {
       fctx.fillStyle = `rgba(242, 249, 253, ${flash})`;
       fctx.fillRect(0, 0, FILM_W, FILM_H);
     }
 
     // fade in and out
-    const fadeIn = 1 - ease(seg(t, 0, 0.8));
-    const fadeOut = ease(seg(t, 10.35, 11.15));
+    const fadeIn = 1 - ease(seg(t, 0, 0.7));
+    const fadeOut = ease(seg(t, 13.3, 14.15));
     const fade = Math.max(fadeIn, fadeOut);
     if (fade > 0.002) {
       fctx.fillStyle = `rgba(0,0,0,${fade})`;
@@ -818,7 +871,7 @@
     }
 
     // end card
-    const end = ease(seg(t, 10.8, 11.4)) * (1 - ease(seg(t, 11.8, 12)));
+    const end = ease(seg(t, 14.0, 14.65)) * (1 - ease(seg(t, 15.0, 15.4)));
     if (end > 0.002) {
       fctx.save();
       fctx.globalAlpha = end;
@@ -994,7 +1047,10 @@
     bodyBottom = 1200;
     neckCut = 540;
 
-    return { person: pc, skin: sc, dress: dc };
+    const oc = makeCanvas(FILM_W, FILM_H);
+    oc.getContext('2d').clearRect(0, 0, FILM_W, FILM_H);
+
+    return { person: pc, skin: sc, dress: dc, newOutfit: oc };
   }
 
   function canvasFromImage(img) {
@@ -1033,12 +1089,14 @@
       personCanvas = layers.person;
       skinCanvas = layers.skin;
       dressCanvas = layers.dress;
+      newOutfitCanvas = layers.newOutfit || null;
     } catch (err) {
       console.warn('BodyPix fallback:', err);
       const layers = fallbackLayers(photoCanvas);
       personCanvas = layers.person;
       skinCanvas = layers.skin;
       dressCanvas = layers.dress;
+      newOutfitCanvas = layers.newOutfit || null;
       setStatus('جداسازی خودکار نشد؛ فیلم ساده از عکس ساخته شد');
     }
 
