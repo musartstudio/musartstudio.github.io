@@ -89,7 +89,7 @@
 
 <div id="stage">
   <canvas id="film" width="720" height="1280" aria-label="فیلم ساخته‌شده از عکس"></canvas>
-  <video id="result" playsinline controls preload="metadata" aria-label="ویدیوی ساخته‌شده"></video>
+  <video id="result" playsinline controls autoplay preload="metadata" aria-label="ویدیوی ساخته‌شده"></video>
 </div>
 
 <div id="status">عکس اسکرین‌شات را انتخاب کن؛ فیلم از خود عکس واقعی ساخته می‌شود — بلند می‌شود و لباس عوض می‌کند.</div>
@@ -983,12 +983,19 @@
     // reliably download blob links; navigating to one looked like a paused film).
     resultVideo.src = url;
     resultVideo.muted = true;
+    resultVideo.autoplay = true;
     resultVideo.classList.add('show');
     filmCanvas.style.display = 'none';
-    try {
-      const p = resultVideo.play();
-      if (p && p.catch) p.catch(() => {});
-    } catch (_) {}
+    const kick = () => {
+      if (!resultVideo.classList.contains('show') || !resultVideo.paused) return;
+      try {
+        const p = resultVideo.play();
+        if (p && p.catch) p.catch(() => {});
+      } catch (_) {}
+    };
+    resultVideo.addEventListener('loadeddata', kick, { once: true });
+    resultVideo.addEventListener('canplay', kick, { once: true });
+    kick();
   }
 
   function recordAndPlay() {
