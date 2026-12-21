@@ -3,786 +3,1108 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>دوش — فیلم کوتاه</title>
+<title>عکس به فیلم — بدون سانسور</title>
 <style>
-  html, body { margin: 0; width: 100%; height: 100%; background: #05060a; overflow: hidden; }
-  canvas { display: block; width: 100vw; height: 100vh; }
-  #ui { position: fixed; left: 0; right: 0; bottom: max(22px, env(safe-area-inset-bottom)); display: flex; justify-content: center; z-index: 5; pointer-events: none; }
-  #replay {
-    pointer-events: auto;
-    border: 1px solid rgba(255,255,255,0.35);
-    background: rgba(255,255,255,0.12);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-    color: #fff;
-    font: 600 16px/1 "SF Arabic", -apple-system, system-ui, "Geeza Pro", Tahoma, sans-serif;
-    padding: 13px 26px;
-    border-radius: 999px;
-    opacity: 0;
-    transition: opacity 0.4s ease;
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #05060a; color: #f7f9fb; overflow: hidden; font-family: "SF Arabic", -apple-system, system-ui, "Geeza Pro", Tahoma, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; }
+  #bar {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: center;
+    align-items: center;
+    padding: 10px 8px 6px;
+    background: rgba(10, 14, 22, 0.96);
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    z-index: 10;
   }
-  #replay:active { transform: scale(0.96); }
+  button, #dl {
+    border: 1px solid rgba(255,255,255,0.22);
+    background: rgba(255,255,255,0.10);
+    color: #fff;
+    border-radius: 999px;
+    padding: 11px 18px;
+    font: 700 14px/1 "SF Arabic", -apple-system, system-ui, "Geeza Pro", Tahoma, sans-serif;
+    cursor: pointer;
+    text-decoration: none;
+  }
+  button:active, #dl:active { transform: scale(0.97); }
+  button:disabled { opacity: 0.36; cursor: default; }
+  #make { background: #e8a333; border-color: #ffd185; color: #171006; }
+  #dl { display: none; background: #2f8f62; border-color: #6ed3a2; }
+  #stage { flex: 1; min-height: 0; width: 100%; display: flex; justify-content: center; align-items: center; overflow: hidden; padding: 6px 0; }
+  #film {
+    display: block;
+    height: 100%;
+    width: auto;
+    max-width: 100vw;
+    max-height: 100%;
+    aspect-ratio: 9 / 16;
+    background: #000;
+    border-radius: 14px;
+    box-shadow: 0 12px 50px rgba(0,0,0,0.6);
+  }
+  #status {
+    width: 100%;
+    min-height: 22px;
+    padding: 0 14px 8px;
+    font-size: 13px;
+    line-height: 1.7;
+    text-align: center;
+    color: #9fb3c5;
+  }
+  #hint {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    display: none;
+    padding: 12px 16px;
+    border-radius: 16px;
+    background: rgba(12, 18, 28, 0.94);
+    border: 1px solid rgba(255,255,255,0.14);
+    text-align: center;
+    font-size: 13px;
+    line-height: 1.8;
+    color: #dbe7f0;
+    z-index: 20;
+  }
+  #hint.show { display: block; }
+  #hint b { color: #ffd485; }
+  #hint button { margin-top: 8px; padding: 9px 20px; }
 </style>
 </head>
 <body>
-<canvas id="c" aria-label="فیلم کوتاه انیمیشنی"></canvas>
-<div id="ui"><button id="replay" type="button">پخش دوباره</button></div>
+
+<div id="bar">
+  <button id="pick" type="button">انتخاب عکس</button>
+  <button id="play" type="button" disabled>پخش فیلم</button>
+  <button id="make" type="button" disabled>ساختن و ذخیره ویدیو</button>
+  <a id="dl" href="#" download="roya-uncensored.mp4">دانلود ویدیو</a>
+</div>
+
+<div id="stage">
+  <canvas id="film" width="720" height="1280" aria-label="فیلم ساخته‌شده از عکس"></canvas>
+</div>
+
+<div id="status">عکس اسکرین‌شات را انتخاب کن؛ فیلم از خود عکس واقعی ساخته می‌شود.</div>
+
+<div id="hint">
+  <div>برای ساخت فیلم، عکس را باز کن و <b>«انتخاب عکس»</b> را بزن. اگر پیکر جدا نشد، صفحه را دوباره باز کن.</div>
+  <button id="closeHint" type="button">باشه</button>
+</div>
+
+<input id="file" type="file" accept="image/*" hidden>
+
+<script src="vendor/selfie_segmentation.js"></script>
 <script>
 (() => {
   'use strict';
 
-  const canvas = document.getElementById('c');
-  const ctx = canvas.getContext('2d');
-  const replayBtn = document.getElementById('replay');
+  const FILM_W = 720;
+  const FILM_H = 1280;
+  const FILM_DURATION = 12;
 
-  const DURATION = 22;
-  let W = 0, H = 0, dpr = 1;
-  let startTime = performance.now();
-  let lastT = 0;
+  const filmCanvas = document.getElementById('film');
+  const fctx = filmCanvas.getContext('2d');
+  fctx.imageSmoothingEnabled = true;
+  fctx.imageSmoothingQuality = 'high';
 
-  function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    W = window.innerWidth;
-    H = window.innerHeight;
-    canvas.width = Math.max(1, Math.round(W * dpr));
-    canvas.height = Math.max(1, Math.round(H * dpr));
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const fileInput = document.getElementById('file');
+  const pickBtn = document.getElementById('pick');
+  const playBtn = document.getElementById('play');
+  const makeBtn = document.getElementById('make');
+  const dlLink = document.getElementById('dl');
+  const statusEl = document.getElementById('status');
+  const hintEl = document.getElementById('hint');
+  const closeHint = document.getElementById('closeHint');
+
+  let photoCanvas = null;
+  let personCanvas = null;
+  let skinCanvas = null;
+  let dressCanvas = null;
+  let roomBg = null;
+  let bathBg = null;
+  let noiseCanvas = null;
+  let selfie = null;
+
+  let prepared = false;
+  let playing = false;
+  let filmRaf = 0;
+  let filmStart = 0;
+  let recording = false;
+  let recorder = null;
+  let recordChunks = [];
+  let recordStopTimer = null;
+
+  let bodyX = 360;
+  let bodyTop = 120;
+  let bodyBottom = 1180;
+  let neckCut = 600;
+
+  function setStatus(text) {
+    statusEl.textContent = text;
   }
-  resize();
-  window.addEventListener('resize', resize);
+
+  function makeCanvas(w, h) {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return c;
+  }
 
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
   const seg = (t, a, b) => clamp((t - a) / (b - a));
   const ease = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
-  const lerp = (a, b, t) => a + (b - a) * t;
 
-  function rrPath(x, y, w, h, r) {
-    r = Math.min(r, w / 2, h / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-  }
+  closeHint.addEventListener('click', () => hintEl.classList.remove('show'));
 
-  function drawCaption(text, alpha, y) {
-    if (alpha <= 0.002) return;
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    const font = sz => `700 ${sz}px "SF Arabic", -apple-system, system-ui, "Geeza Pro", Tahoma, sans-serif`;
-    let size = Math.min(26, W * 0.06);
-    ctx.font = font(size);
-    const maxW = W * 0.86;
-    const measured = ctx.measureText(text).width;
-    if (measured > maxW) {
-      size = Math.floor(size * maxW / measured);
-      ctx.font = font(size);
-    }
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.shadowColor = 'rgba(0,0,0,0.7)';
-    ctx.shadowBlur = 16;
-    ctx.fillStyle = 'rgba(255,255,255,0.97)';
-    ctx.fillText(text, W / 2, y);
-    ctx.restore();
-  }
+  // ---------------------------------------------------------------------------
+  // 1. Load and crop the screenshot to the story photo area
+  // ---------------------------------------------------------------------------
 
-  function dressPath(shoulderY, waistY, shW, waW, skW) {
-    ctx.beginPath();
-    ctx.moveTo(-shW / 2, shoulderY);
-    ctx.quadraticCurveTo(-shW / 2 + 6, shoulderY + 30, -waW / 2, waistY);
-    ctx.quadraticCurveTo(-waW / 2 - 18, lerp(waistY, -8, 0.5), -skW / 2, -8);
-    ctx.quadraticCurveTo(0, 6, skW / 2, -8);
-    ctx.quadraticCurveTo(waW / 2 + 18, lerp(waistY, -8, 0.5), waW / 2, waistY);
-    ctx.quadraticCurveTo(shW / 2 - 6, shoulderY + 30, shW / 2, shoulderY);
-    ctx.quadraticCurveTo(0, shoulderY - 18, -shW / 2, shoulderY);
-    ctx.closePath();
-  }
+  function cropScreenshot(img) {
+    const c = makeCanvas(FILM_W, FILM_H);
+    const x = c.getContext('2d');
+    x.imageSmoothingEnabled = true;
+    x.imageSmoothingQuality = 'high';
 
-  function drawArm(side, shoulderY, handY, shW) {
-    const sx = side * (shW / 2 - 6);
-    const sy = shoulderY + 22;
-    const hx = side * (shW / 2 + 24);
-    const hy = handY;
-    const ex = side * (shW / 2 + 28);
-    const ey = (sy + hy) / 2;
-    ctx.strokeStyle = '#d9a686';
-    ctx.lineWidth = 14;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.quadraticCurveTo(ex, ey, hx, hy);
-    ctx.stroke();
-    ctx.fillStyle = '#d9a686';
-    ctx.beginPath();
-    ctx.ellipse(hx, hy, 9, 12, side * 0.2, 0, Math.PI * 2);
-    ctx.fill();
-  }
+    let sx = 0, sy = 0, sw = img.width, sh = img.height;
+    const aspect = img.width / img.height;
 
-  function drawHeadDetailed(t, headY, shoulderY, alpha) {
-    ctx.save();
-    ctx.globalAlpha *= alpha;
-    // neck
-    ctx.fillStyle = '#c89474';
-    ctx.fillRect(-9, headY + 22, 18, Math.max(1, shoulderY - (headY + 22)));
-
-    // hair back and bun
-    ctx.fillStyle = '#c79a4c';
-    ctx.beginPath();
-    ctx.ellipse(0, headY - 4, 43, 50, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(18, headY - 45, 20, 0, Math.PI * 2);
-    ctx.fill();
-
-    // side strands
-    ctx.strokeStyle = '#e3c078';
-    ctx.lineWidth = 5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-38, headY - 24);
-    ctx.quadraticCurveTo(-50, headY + 6, -41, headY + 34);
-    ctx.moveTo(39, headY - 28);
-    ctx.quadraticCurveTo(52, headY + 4, 43, headY + 38);
-    ctx.stroke();
-
-    // face
-    const skin = ctx.createRadialGradient(-8, headY - 12, 4, 0, headY, 38);
-    skin.addColorStop(0, '#efc7a9');
-    skin.addColorStop(1, '#c38a6b');
-    ctx.fillStyle = skin;
-    ctx.beginPath();
-    ctx.ellipse(0, headY, 27, 34, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // brows
-    ctx.strokeStyle = '#4c3222';
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-17, headY - 8);
-    ctx.quadraticCurveTo(-10, headY - 12, -4, headY - 8);
-    ctx.moveTo(4, headY - 8);
-    ctx.quadraticCurveTo(10, headY - 12, 17, headY - 8);
-    ctx.stroke();
-
-    // eyes
-    ctx.fillStyle = '#2b1b12';
-    ctx.beginPath();
-    ctx.ellipse(-10, headY - 2, 3.4, 2.6, 0, 0, Math.PI * 2);
-    ctx.ellipse(10, headY - 2, 3.4, 2.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // nose
-    ctx.strokeStyle = 'rgba(120,74,52,0.7)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, headY + 4);
-    ctx.quadraticCurveTo(-2, headY + 10, 0, headY + 12);
-    ctx.stroke();
-
-    // lips
-    ctx.fillStyle = '#b84d5a';
-    ctx.beginPath();
-    ctx.ellipse(0, headY + 18, 8, 3.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(90,35,40,0.5)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(-6, headY + 18);
-    ctx.quadraticCurveTo(0, headY + 21, 6, headY + 18);
-    ctx.stroke();
-
-    // front hair strands
-    ctx.strokeStyle = '#e7c987';
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.moveTo(-23, headY - 28);
-    ctx.quadraticCurveTo(-10, headY - 20, -5, headY - 9);
-    ctx.moveTo(23, headY - 30);
-    ctx.quadraticCurveTo(14, headY - 20, 9, headY - 8);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawSilhouetteLocal(t, st, color, alpha, towel, armPose) {
-    const hipY = lerp(-78, -240, st);
-    const shoulderY = lerp(-205, -400, st);
-    const waistY = hipY - 45;
-    const headY = lerp(-256, -456, st);
-    const headR = 30;
-    const shW = lerp(98, 86, st);
-    const waW = lerp(74, 64, st);
-
-    ctx.save();
-    ctx.globalAlpha *= alpha;
-    ctx.fillStyle = color;
-    ctx.strokeStyle = color;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 16;
-    ctx.lineCap = 'round';
-
-    // legs
-    if (st > 0.45) {
-      ctx.lineWidth = 30;
-      ctx.beginPath();
-      ctx.moveTo(-22, hipY + 8);
-      ctx.quadraticCurveTo(-27, (hipY - 8) / 2, -28, -8);
-      ctx.moveTo(22, hipY + 8);
-      ctx.quadraticCurveTo(27, (hipY - 8) / 2, 28, -8);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.ellipse(-31, -8, 18, 8, 0, 0, Math.PI * 2);
-      ctx.ellipse(31, -8, 18, 8, 0, 0, Math.PI * 2);
-      ctx.fill();
+    // A tall phone screenshot: crop off the Instagram status/story chrome and
+    // the message bar at the bottom, keeping the actual story photo.
+    if (aspect < 0.515) {
+      sy = img.height * 0.065;
+      sh = img.height * 0.845;
+      sx = 0;
+      sw = img.width;
     }
 
-    // torso
-    ctx.beginPath();
-    ctx.moveTo(-shW / 2, shoulderY);
-    ctx.quadraticCurveTo(-waW / 2 - 6, waistY, -waW / 2, waistY);
-    ctx.quadraticCurveTo(-waW / 2 - 10, hipY - 6, -waW / 2 - 4, hipY);
-    ctx.lineTo(waW / 2 + 4, hipY);
-    ctx.quadraticCurveTo(waW / 2 + 10, hipY - 6, waW / 2, waistY);
-    ctx.quadraticCurveTo(waW / 2 + 6, waistY, shW / 2, shoulderY);
-    ctx.quadraticCurveTo(0, shoulderY - 16, -shW / 2, shoulderY);
-    ctx.closePath();
-    ctx.fill();
-
-    // arms
-    const lift = clamp(armPose, 0, 1);
-    const hlx = lerp(-shW / 2 - 22, -32, lift);
-    const hly = lerp(hipY + 38, headY + 12, lift);
-    const hrx = lerp(shW / 2 + 22, 32, lift);
-    const hry = lerp(hipY + 38, headY + 12, lift);
-    ctx.lineWidth = 16;
-    ctx.beginPath();
-    ctx.moveTo(-shW / 2 + 8, shoulderY + 20);
-    ctx.quadraticCurveTo(-shW / 2 - 26, lerp(shoulderY + 60, shoulderY - 10, lift), hlx, hly);
-    ctx.moveTo(shW / 2 - 8, shoulderY + 20);
-    ctx.quadraticCurveTo(shW / 2 + 26, lerp(shoulderY + 60, shoulderY - 10, lift), hrx, hry);
-    ctx.stroke();
-
-    // towel
-    if (towel > 0.01) {
-      ctx.save();
-      ctx.globalAlpha *= towel;
-      ctx.fillStyle = '#e9eef3';
-      ctx.shadowColor = '#9aa6b2';
-      ctx.shadowBlur = 8;
-      ctx.beginPath();
-      ctx.moveTo(-shW / 2 - 4, shoulderY + 18);
-      ctx.quadraticCurveTo(-waW / 2 - 14, waistY, -waW / 2 - 16, hipY + 34);
-      ctx.quadraticCurveTo(0, hipY + 60, waW / 2 + 16, hipY + 34);
-      ctx.quadraticCurveTo(waW / 2 + 14, waistY, shW / 2 + 4, shoulderY + 18);
-      ctx.quadraticCurveTo(0, shoulderY - 2, -shW / 2 - 4, shoulderY + 18);
-      ctx.fill();
-      ctx.restore();
+    // cover-fit into 9:16 without distorting the photo
+    const targetAspect = FILM_W / FILM_H;
+    const srcAspect = sw / sh;
+    if (srcAspect < targetAspect) {
+      const newSh = sw / targetAspect;
+      sy += (sh - newSh) / 2;
+      sh = newSh;
+    } else {
+      const newSw = sh * targetAspect;
+      sx += (sw - newSw) / 2;
+      sw = newSw;
     }
 
-    // head and hair silhouette
-    ctx.beginPath();
-    ctx.arc(0, headY, headR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(0, headY - 6, headR * 1.35, headR * 1.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(headR * 0.72, headY - headR * 1.55, headR * 0.72, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    x.drawImage(img, sx, sy, sw, sh, 0, 0, FILM_W, FILM_H);
+    return c;
   }
 
-  function drawRoomFigure(t, floorY, u) {
-    const stand = ease(seg(t, 1.2, 3.9));
-    const dressFall = ease(seg(t, 4.0, 4.95));
-    const silAlpha = ease(seg(t, 4.1, 4.65));
-    const baseX = W * 0.62;
-    const baseY = floorY + 8 * u;
-    const sc = u * 1.05;
+  function makeBlurredPhoto(photo) {
+    const small = makeCanvas(46, 82);
+    const sctx = small.getContext('2d');
+    sctx.imageSmoothingEnabled = true;
+    sctx.drawImage(photo, 0, 0, 46, 82);
 
-    ctx.save();
-    ctx.translate(baseX, baseY);
-    ctx.scale(sc, sc);
+    const out = makeCanvas(FILM_W, FILM_H);
+    const octx = out.getContext('2d');
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(small, 0, 0, FILM_W, FILM_H);
+    return out;
+  }
 
-    // floor shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.2)';
-    ctx.beginPath();
-    ctx.ellipse(0, -3, lerp(155, 88, stand), 18, 0, 0, Math.PI * 2);
-    ctx.fill();
+  // ---------------------------------------------------------------------------
+  // 2. Separate the person from the photo with MediaPipe Selfie Segmentation
+  // ---------------------------------------------------------------------------
 
-    const st = stand;
-    const hipY = lerp(-78, -240, st);
-    const shoulderY = lerp(-205, -400, st);
-    const waistY = hipY - 45;
-    const headY = lerp(-256, -456, st);
-    const shW = lerp(98, 86, st);
-    const waW = lerp(74, 64, st);
-    const skW = lerp(205, 150, st);
-
-    if (silAlpha > 0.01) {
-      drawSilhouetteLocal(t, st, '#2d303d', 0.78 * silAlpha, 0, 0.2);
+  async function segmentPhoto(photo) {
+    if (typeof window.SelfieSegmentation === 'undefined') {
+      throw new Error('کتابخانهٔ جداسازی بار نشد');
     }
 
-    if (dressFall < 0.995) {
-      ctx.save();
-      ctx.globalAlpha = 1 - dressFall;
-      ctx.translate(0, dressFall * 95);
+    const small = makeCanvas(360, 640);
+    const sctx = small.getContext('2d');
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(photo, 0, 0, 360, 640);
 
-      dressPath(shoulderY, waistY, shW, waW, skW);
-      const g = ctx.createLinearGradient(0, shoulderY, 0, -8);
-      g.addColorStop(0, '#403544');
-      g.addColorStop(1, '#211d29');
-      ctx.fillStyle = g;
-      ctx.fill();
+    if (!selfie) {
+      setStatus('آماده‌سازی جداکننده… چند ثانیه صبر کن');
+      selfie = new window.SelfieSegmentation({
+        locateFile: file => 'vendor/' + file
+      });
+      selfie.setOptions({
+        modelSelection: 0,
+        selfieMode: false
+      });
+    }
 
-      // gold floral pattern clipped to the dress
-      ctx.save();
-      dressPath(shoulderY, waistY, shW, waW, skW);
-      ctx.clip();
-      ctx.strokeStyle = 'rgba(190,163,86,0.6)';
-      ctx.lineWidth = 5;
-      ctx.lineCap = 'round';
-      for (let i = 0; i < 7; i++) {
-        const py = lerp(shoulderY + 40, -40, i / 6);
-        const px = (i % 2 ? 1 : -1) * lerp(18, 62, i / 6);
-        ctx.beginPath();
-        ctx.arc(px, py, 18, 0.2, Math.PI * 1.3);
-        ctx.stroke();
+    setStatus('جدا کردن سوژه از پس‌زمینه…');
+    const maskCanvas = makeCanvas(360, 640);
+    const mctx = maskCanvas.getContext('2d');
+
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error('زمان جداسازی تمام شد'));
+        }
+      }, 15000);
+
+      selfie.onResults(results => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          mctx.fillStyle = '#000';
+          mctx.fillRect(0, 0, 360, 640);
+          if (results && results.segmentationMask) {
+            mctx.drawImage(results.segmentationMask, 0, 0, 360, 640);
+          }
+          resolve();
+        } catch (err) {
+          reject(err);
+        }
+      });
+
+      Promise.resolve(selfie.send({ image: small })).catch(err => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(err);
+        }
+      });
+    });
+
+    const mw = 360;
+    const mh = 640;
+    const md = mctx.getImageData(0, 0, mw, mh).data;
+    const mask = new Uint8Array(mw * mh);
+    for (let i = 0; i < mw * mh; i++) {
+      const r = md[i * 4];
+      const g = md[i * 4 + 1];
+      const b = md[i * 4 + 2];
+      const v = 0.299 * r + 0.587 * g + 0.114 * b;
+      mask[i] = v > 110 ? 1 : 0;
+    }
+
+    function maskAtSmall(sx, sy) {
+      const x = clamp(sx, 0, mw - 1);
+      const y = clamp(sy, 0, mh - 1);
+      const x0 = Math.floor(x), y0 = Math.floor(y);
+      const x1 = Math.min(mw - 1, x0 + 1), y1 = Math.min(mh - 1, y0 + 1);
+      const ax = x - x0, ay = y - y0;
+      const v00 = mask[y0 * mw + x0];
+      const v10 = mask[y0 * mw + x1];
+      const v01 = mask[y1 * mw + x0];
+      const v11 = mask[y1 * mw + x1];
+      const top = v00 + (v10 - v00) * ax;
+      const bot = v01 + (v11 - v01) * ax;
+      return top + (bot - top) * ay;
+    }
+
+    // Bounding box and centroid in film coordinates.
+    let minX = mw, minY = mh, maxX = 0, maxY = 0, sumX = 0, cnt = 0;
+    for (let y = 0; y < mh; y++) {
+      const row = y * mw;
+      for (let x = 0; x < mw; x++) {
+        if (mask[row + x] > 0.5) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          sumX += x;
+          cnt++;
+        }
       }
-      ctx.restore();
+    }
+    if (!cnt) throw new Error('سوژه در عکس پیدا نشد');
 
-      drawHeadDetailed(t, headY, shoulderY, 1);
-      const handY = lerp(-30, hipY + 40, st);
-      drawArm(-1, shoulderY, handY, shW);
-      drawArm(1, shoulderY, handY, shW);
-      ctx.restore();
+    bodyX = (sumX / cnt) * 2;
+    bodyTop = minY * 2;
+    bodyBottom = maxY * 2;
+    neckCut = (minY + (maxY - minY) * 0.31) * 2;
+
+    // Person cutout: the actual photo pixels, alpha from the soft mask.
+    const pc = makeCanvas(FILM_W, FILM_H);
+    const pctx = pc.getContext('2d');
+    pctx.drawImage(photo, 0, 0);
+    const pdata = pctx.getImageData(0, 0, FILM_W, FILM_H);
+    const pd = pdata.data;
+
+    for (let y = 0; y < FILM_H; y++) {
+      const sy = y * 0.5;
+      const row = y * FILM_W;
+      for (let x = 0; x < FILM_W; x++) {
+        const m = maskAtSmall(x * 0.5, sy);
+        const a = clamp((m - 0.38) / 0.28);
+        pd[(row + x) * 4 + 3] = Math.round(a * 255);
+      }
+    }
+    pctx.putImageData(pdata, 0, 0);
+
+    // Skin version (no dress): recolor the dark dress/gold pattern below the
+    // neck into skin tones while keeping the real face, hair, and arms.
+    const sc = makeCanvas(FILM_W, FILM_H);
+    const sctx2 = sc.getContext('2d');
+    sctx2.drawImage(pc, 0, 0);
+    const simg = sctx2.getImageData(0, 0, FILM_W, FILM_H);
+    const sd = simg.data;
+
+    const dc = makeCanvas(FILM_W, FILM_H);
+    const dctx = dc.getContext('2d');
+    dctx.drawImage(pc, 0, 0);
+    const dimg = dctx.getImageData(0, 0, FILM_W, FILM_H);
+    const dd = dimg.data;
+
+    for (let y = 0; y < FILM_H; y++) {
+      const row = y * FILM_W;
+      const belowNeck = y > neckCut;
+      for (let x = 0; x < FILM_W; x++) {
+        const i = (row + x) * 4;
+        const a = sd[i + 3];
+        if (a < 8) {
+          dd[i + 3] = 0;
+          continue;
+        }
+        if (!belowNeck) {
+          dd[i + 3] = 0;
+          continue;
+        }
+
+        const r = sd[i], g = sd[i + 1], b = sd[i + 2];
+        const isSkin = r > 155 && g > 115 && b > 95 && r > g + 8 && g > b + 5 && (r - b) < 110;
+
+        if (isSkin) {
+          dd[i + 3] = 0;
+        } else {
+          const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+          const shade = 0.60 + 0.58 * clamp(luma / 150);
+          sd[i] = clamp(236 * shade, 0, 255);
+          sd[i + 1] = clamp(188 * shade, 0, 255);
+          sd[i + 2] = clamp(158 * shade, 0, 255);
+          dd[i + 3] = 255;
+        }
+      }
     }
 
-    // fallen dress
-    if (dressFall > 0.6) {
-      const pile = ease(seg(dressFall, 0.6, 1));
-      ctx.save();
-      ctx.globalAlpha = pile;
-      ctx.fillStyle = '#2a2431';
-      ctx.beginPath();
-      ctx.ellipse(0, -8, 115, 20, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+    sctx2.putImageData(simg, 0, 0);
+    dctx.putImageData(dimg, 0, 0);
+
+    // Subtle body shading on the uncensored skin layer, clipped to the person.
+    const shadeCtx = sc.getContext('2d');
+    shadeCtx.save();
+    shadeCtx.globalCompositeOperation = 'source-atop';
+
+    const chestY = neckCut + (bodyBottom - neckCut) * 0.20;
+    const chestSpread = (bodyBottom - bodyTop) * 0.055;
+    for (const side of [-1, 1]) {
+      const cx = bodyX + side * chestSpread;
+      const grad = shadeCtx.createRadialGradient(cx, chestY, 4, cx, chestY, chestSpread * 1.8);
+      grad.addColorStop(0, 'rgba(135, 86, 66, 0.18)');
+      grad.addColorStop(0.55, 'rgba(150, 100, 78, 0.10)');
+      grad.addColorStop(1, 'rgba(150, 100, 78, 0)');
+      shadeCtx.fillStyle = grad;
+      shadeCtx.beginPath();
+      shadeCtx.arc(cx, chestY, chestSpread * 1.8, 0, Math.PI * 2);
+      shadeCtx.fill();
     }
 
-    ctx.restore();
+    // Uncensored: subtle anatomical shading, with no mosaic or bars.
+    const areolaR = Math.max(6, (bodyBottom - bodyTop) * 0.012);
+    for (const side of [-1, 1]) {
+      const cx = bodyX + side * chestSpread;
+      const cy = chestY + (bodyBottom - bodyTop) * 0.018;
+      const ag = shadeCtx.createRadialGradient(cx, cy, 1, cx, cy, areolaR * 1.25);
+      ag.addColorStop(0, 'rgba(105, 58, 48, 0.62)');
+      ag.addColorStop(0.5, 'rgba(150, 93, 76, 0.38)');
+      ag.addColorStop(1, 'rgba(150, 93, 76, 0)');
+      shadeCtx.fillStyle = ag;
+      shadeCtx.beginPath();
+      shadeCtx.arc(cx, cy, areolaR * 1.25, 0, Math.PI * 2);
+      shadeCtx.fill();
+    }
+
+    const groinY = neckCut + (bodyBottom - neckCut) * 0.54;
+    const gg = shadeCtx.createRadialGradient(bodyX, groinY, 2, bodyX, groinY, chestSpread * 1.45);
+    gg.addColorStop(0, 'rgba(105, 62, 52, 0.30)');
+    gg.addColorStop(0.55, 'rgba(120, 76, 62, 0.16)');
+    gg.addColorStop(1, 'rgba(120, 76, 62, 0)');
+    shadeCtx.fillStyle = gg;
+    shadeCtx.beginPath();
+    shadeCtx.ellipse(bodyX, groinY, chestSpread * 0.75, chestSpread * 0.38, 0, 0, Math.PI * 2);
+    shadeCtx.fill();
+
+    // A soft shadow at the center of the body to give it volume.
+    const hipY = neckCut + (bodyBottom - neckCut) * 0.58;
+    const hipGrad = shadeCtx.createRadialGradient(bodyX, hipY, 4, bodyX, hipY, chestSpread * 1.7);
+    hipGrad.addColorStop(0, 'rgba(130, 82, 64, 0.14)');
+    hipGrad.addColorStop(1, 'rgba(130, 82, 64, 0)');
+    shadeCtx.fillStyle = hipGrad;
+    shadeCtx.beginPath();
+    shadeCtx.ellipse(bodyX, hipY, chestSpread * 1.7, chestSpread * 2.2, 0, 0, Math.PI * 2);
+    shadeCtx.fill();
+
+    shadeCtx.restore();
+
+    return { person: pc, skin: sc, dress: dc };
   }
 
-  function drawRoom(t, floorY, u) {
+  // ---------------------------------------------------------------------------
+  // 3. Bathroom background and film grain
+  // ---------------------------------------------------------------------------
+
+  function makeBathroomBackground() {
+    const c = makeCanvas(FILM_W, FILM_H);
+    const x = c.getContext('2d');
+
+    const floorY = 1010;
+
     // wall
-    const wall = ctx.createLinearGradient(0, 0, 0, floorY);
-    wall.addColorStop(0, '#171a21');
-    wall.addColorStop(1, '#2b2e37');
-    ctx.fillStyle = wall;
-    ctx.fillRect(0, 0, W, floorY + 1);
+    const wall = x.createLinearGradient(0, 0, 0, floorY);
+    wall.addColorStop(0, '#dbe7ed');
+    wall.addColorStop(0.65, '#b7c9d2');
+    wall.addColorStop(1, '#94a9b4');
+    x.fillStyle = wall;
+    x.fillRect(0, 0, FILM_W, floorY + 1);
 
-    // soft window light from the right
-    const light = ctx.createRadialGradient(W * 0.8, H * 0.18, 0, W * 0.8, H * 0.18, H * 0.75);
-    light.addColorStop(0, 'rgba(255,235,200,0.16)');
-    light.addColorStop(1, 'rgba(255,235,200,0)');
-    ctx.fillStyle = light;
-    ctx.fillRect(0, 0, W, floorY);
+    // light shaft from top left
+    const light = x.createRadialGradient(160, 80, 10, 160, 80, 760);
+    light.addColorStop(0, 'rgba(255, 250, 232, 0.46)');
+    light.addColorStop(0.45, 'rgba(255, 250, 232, 0.16)');
+    light.addColorStop(1, 'rgba(255, 250, 232, 0)');
+    x.fillStyle = light;
+    x.fillRect(0, 0, FILM_W, FILM_H);
+
+    // tiles
+    x.strokeStyle = 'rgba(255,255,255,0.38)';
+    x.lineWidth = 1.5;
+    const tile = 92;
+    for (let gx = 0; gx <= FILM_W + tile; gx += tile) {
+      x.beginPath();
+      x.moveTo(gx, 0);
+      x.lineTo(gx, floorY);
+      x.stroke();
+    }
+    for (let gy = 0; gy <= floorY; gy += tile) {
+      x.beginPath();
+      x.moveTo(0, gy);
+      x.lineTo(FILM_W, gy);
+      x.stroke();
+    }
 
     // floor
-    const floor = ctx.createLinearGradient(0, floorY, 0, H);
-    floor.addColorStop(0, '#d3cec2');
-    floor.addColorStop(1, '#969188');
-    ctx.fillStyle = floor;
-    ctx.fillRect(0, floorY, W, H - floorY + 1);
+    const floor = x.createLinearGradient(0, floorY, 0, FILM_H);
+    floor.addColorStop(0, '#71818c');
+    floor.addColorStop(1, '#3f4d57');
+    x.fillStyle = floor;
+    x.fillRect(0, floorY, FILM_W, FILM_H - floorY);
 
-    // floor tile hints
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-    ctx.lineWidth = 1;
+    // floor tiles
+    x.strokeStyle = 'rgba(255,255,255,0.20)';
+    x.lineWidth = 2;
+    for (let i = 1; i < 6; i++) {
+      const y = floorY + (FILM_H - floorY) * i / 6;
+      x.beginPath();
+      x.moveTo(0, y);
+      x.lineTo(FILM_W, y);
+      x.stroke();
+    }
     for (let i = 1; i < 5; i++) {
-      const y = floorY + (H - floorY) * i / 5;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(W, y);
-      ctx.stroke();
-    }
-    for (let i = 1; i < 9; i++) {
-      const x = W * i / 9;
-      ctx.beginPath();
-      ctx.moveTo(x, floorY);
-      ctx.lineTo(x - W * 0.05, H);
-      ctx.stroke();
+      const topX = FILM_W * i / 5;
+      x.beginPath();
+      x.moveTo(topX, floorY);
+      x.lineTo((topX - 360) * 1.6 + 360, FILM_H);
+      x.stroke();
     }
 
-    // small red object on the floor
-    ctx.fillStyle = 'rgba(175,58,64,0.8)';
-    ctx.beginPath();
-    ctx.ellipse(W * 0.35, floorY + 28 * u, 16 * u, 6 * u, -0.2, 0, Math.PI * 2);
-    ctx.fill();
+    // shower pipe and head
+    x.strokeStyle = 'rgba(86, 99, 108, 0.9)';
+    x.lineWidth = 9;
+    x.lineCap = 'round';
+    x.beginPath();
+    x.moveTo(360, 0);
+    x.lineTo(360, 118);
+    x.stroke();
+    x.fillStyle = '#9aa9b2';
+    x.beginPath();
+    x.ellipse(360, 124, 78, 22, 0, 0, Math.PI * 2);
+    x.fill();
+    x.fillStyle = 'rgba(240, 247, 250, 0.45)';
+    x.beginPath();
+    x.ellipse(360, 118, 64, 12, 0, 0, Math.PI * 2);
+    x.fill();
 
-    // sofa base
-    const sx = W * 0.01;
-    const sw = W * 0.48;
-    const sy = floorY - 178 * u;
-    const sh = 150 * u;
+    // faucet on left
+    x.strokeStyle = 'rgba(95,108,118,0.85)';
+    x.lineWidth = 7;
+    x.beginPath();
+    x.moveTo(0, 470);
+    x.lineTo(110, 470);
+    x.quadraticCurveTo(140, 470, 140, 500);
+    x.stroke();
+    x.fillStyle = 'rgba(210,225,235,0.7)';
+    x.beginPath();
+    x.ellipse(140, 502, 9, 12, 0, 0, Math.PI * 2);
+    x.fill();
 
-    ctx.fillStyle = '#d8d2c4';
-    rrPath(sx + sw * 0.06, sy + sh * 0.72, sw * 0.88, sh * 0.28, 8 * u);
-    ctx.fill();
-    ctx.fillStyle = '#c8c1b2';
-    ctx.fillRect(sx + sw * 0.12, sy + sh * 0.96, sw * 0.06, 16 * u);
-    ctx.fillRect(sx + sw * 0.82, sy + sh * 0.96, sw * 0.06, 16 * u);
+    // soap bottle on a small shelf
+    x.fillStyle = '#e7edf0';
+    x.fillRect(590, 560, 100, 12);
+    x.fillStyle = '#f2b6c8';
+    x.fillRect(630, 500, 32, 60);
+    x.fillStyle = '#d9e3e8';
+    x.fillRect(642, 486, 8, 16);
 
-    // green backrest
-    const sofaG = ctx.createLinearGradient(0, sy, 0, sy + sh);
-    sofaG.addColorStop(0, '#236451');
-    sofaG.addColorStop(1, '#123b30');
-    ctx.fillStyle = sofaG;
-    rrPath(sx + sw * 0.02, sy, sw * 0.96, sh * 0.78, 24 * u);
-    ctx.fill();
+    // drain
+    x.fillStyle = 'rgba(38,48,55,0.7)';
+    x.beginPath();
+    x.ellipse(360, 1160, 42, 12, 0, 0, Math.PI * 2);
+    x.fill();
 
-    // tufting
-    ctx.fillStyle = 'rgba(8,32,26,0.38)';
-    for (let r = 0; r < 2; r++) {
-      for (let c = 0; c < 4; c++) {
-        const tx = sx + sw * (0.18 + c * 0.21);
-        const ty = sy + sh * (0.28 + r * 0.28);
-        ctx.beginPath();
-        ctx.arc(tx, ty, 5 * u, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
+    // vignette
+    const vg = x.createRadialGradient(360, 560, 180, 360, 640, 880);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.35)');
+    x.fillStyle = vg;
+    x.fillRect(0, 0, FILM_W, FILM_H);
 
-    // left armrest
-    ctx.fillStyle = '#1a5141';
-    rrPath(sx, sy + sh * 0.2, sw * 0.13, sh * 0.58, 18 * u);
-    ctx.fill();
-
-    // green cushion
-    ctx.save();
-    ctx.translate(W * 0.13, floorY - 185 * u);
-    ctx.rotate(-0.12);
-    ctx.fillStyle = '#3d9875';
-    rrPath(-W * 0.11, -45 * u, W * 0.22, 92 * u, 16 * u);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(210,238,205,0.45)';
-    ctx.lineWidth = 4 * u;
-    for (let i = 0; i < 4; i++) {
-      ctx.beginPath();
-      ctx.arc(-W * 0.055 + i * W * 0.04, 4 * u, 10 * u, 0.3, Math.PI * 1.4);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // gray cushion
-    ctx.save();
-    ctx.translate(W * 0.25, floorY - 170 * u);
-    ctx.rotate(0.06);
-    ctx.fillStyle = '#8d8f8c';
-    rrPath(-W * 0.09, -38 * u, W * 0.18, 78 * u, 12 * u);
-    ctx.fill();
-    ctx.restore();
-
-    // bottle on right
-    const bx = W * 0.9;
-    const by = floorY - 84 * u;
-    ctx.fillStyle = 'rgba(60,150,104,0.55)';
-    rrPath(bx - 14 * u, by, 28 * u, 70 * u, 8 * u);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(230,245,238,0.28)';
-    ctx.fillRect(bx - 7 * u, by + 16 * u, 6 * u, 38 * u);
-    ctx.fillStyle = '#d8d2c4';
-    ctx.fillRect(bx - 12 * u, by - 8 * u, 24 * u, 8 * u);
-
-    drawRoomFigure(t, floorY, u);
+    return c;
   }
 
-  function drawShowerSilhouette(t, gx, gy, gw, gh, u, floorY) {
-    const appear = ease(seg(t, 5.4, 6.2));
-    if (appear <= 0.002) return;
-    const waterOn = ease(seg(t, 5.8, 6.8)) * (1 - ease(seg(t, 16.8, 17.8)));
-    const towel = ease(seg(t, 17.0, 18.0));
-    const armPose = clamp(0.25 + 0.3 * Math.sin(t * 1.2), 0, 0.8) * (1 - towel);
-    const bob = Math.sin(t * 1.4) * 3 * u;
-    const sx = gx + gw * 0.52;
-    const baseY = floorY + 8 * u;
-
-    ctx.save();
-    ctx.beginPath();
-    rrPath(gx, gy, gw, gh, 18 * u);
-    ctx.clip();
-
-    // silhouette behind the glass
-    ctx.save();
-    ctx.translate(sx, baseY + bob);
-    ctx.scale(u * 0.98, u * 0.98);
-    drawSilhouetteLocal(t, 1, '#3f4659', 0.78 * appear, towel, armPose);
-    ctx.restore();
-
-    // water streams
-    if (waterOn > 0.002) {
-      ctx.save();
-      ctx.strokeStyle = `rgba(218,238,252,${0.46 * waterOn})`;
-      ctx.lineWidth = Math.max(1.2, 1.7 * u);
-      ctx.lineCap = 'round';
-      for (let i = 0; i < 72; i++) {
-        const spread = (i / 72 - 0.5) * gw * 0.82;
-        const x = gx + gw * 0.5 + spread;
-        const phase = ((t * 1.9 + i * 0.371) % 1 + 1) % 1;
-        const y = gy + 12 * u + phase * (floorY - gy);
-        const len = (22 + (i % 5) * 7) * u;
-        const a = 0.35 + 0.65 * ((i % 7) / 6);
-        if (phase > 0.97) continue;
-        ctx.strokeStyle = `rgba(218,238,252,${0.42 * waterOn * a})`;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + spread * 0.03, y + len);
-        ctx.stroke();
-      }
-      ctx.restore();
+  function makeNoise() {
+    const c = makeCanvas(180, 320);
+    const x = c.getContext('2d');
+    const img = x.createImageData(180, 320);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = Math.random() * 255;
+      d[i] = v;
+      d[i + 1] = v;
+      d[i + 2] = v;
+      d[i + 3] = 34;
     }
-
-    // clean glass strip / shower head
-    ctx.fillStyle = 'rgba(235,245,250,0.26)';
-    ctx.fillRect(gx, gy, gw, gh);
-    const frost = ctx.createLinearGradient(gx, gy, gx + gw, gy + gh);
-    frost.addColorStop(0, 'rgba(255,255,255,0.25)');
-    frost.addColorStop(0.5, 'rgba(220,238,246,0.1)');
-    frost.addColorStop(1, 'rgba(255,255,255,0.22)');
-    ctx.fillStyle = frost;
-    rrPath(gx, gy, gw, gh, 18 * u);
-    ctx.fill();
-
-    // vertical glass streaks
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = Math.max(1, 2 * u);
-    for (let i = 1; i < 8; i++) {
-      const x = gx + gw * i / 8;
-      ctx.beginPath();
-      ctx.moveTo(x, gy + 8 * u);
-      ctx.lineTo(x - gw * 0.015, gy + gh - 8 * u);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // frame
-    ctx.strokeStyle = 'rgba(240,248,252,0.55)';
-    ctx.lineWidth = Math.max(2, 3 * u);
-    rrPath(gx, gy, gw, gh, 18 * u);
-    ctx.stroke();
+    x.putImageData(img, 0, 0);
+    return c;
   }
 
-  function drawBathroom(t, floorY, u) {
-    const gx = W * 0.31;
-    const gy = H * 0.10;
-    const gw = W * 0.63;
-    const gh = floorY - gy + 6 * u;
+  // ---------------------------------------------------------------------------
+  // 4. Render the film
+  // ---------------------------------------------------------------------------
 
-    // tiled wall
-    const wall = ctx.createLinearGradient(0, 0, 0, floorY);
-    wall.addColorStop(0, '#e1eaee');
-    wall.addColorStop(1, '#b1c0c9');
-    ctx.fillStyle = wall;
-    ctx.fillRect(0, 0, W, floorY + 1);
-
-    // tile grid
-    ctx.strokeStyle = 'rgba(255,255,255,0.38)';
-    ctx.lineWidth = 1;
-    const tile = Math.max(36, W / 9);
-    for (let x = 0; x <= W + tile; x += tile) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, floorY);
-      ctx.stroke();
+  function drawWater(t, amount) {
+    if (amount <= 0.002) return;
+    fctx.save();
+    fctx.lineCap = 'round';
+    for (let i = 0; i < 84; i++) {
+      const spread = (i / 84 - 0.5) * 470;
+      const x = 360 + spread;
+      const phase = ((t * 2.2 + i * 0.371) % 1 + 1) % 1;
+      const y = 132 + phase * 1030;
+      const len = 34 + (i % 7) * 10;
+      const alpha = amount * (0.20 + 0.32 * ((i % 9) / 8));
+      fctx.strokeStyle = `rgba(206,236,255,${alpha})`;
+      fctx.lineWidth = 1.7 + (i % 3) * 0.7;
+      fctx.beginPath();
+      fctx.moveTo(x, y);
+      fctx.lineTo(x + spread * 0.035, y + len);
+      fctx.stroke();
     }
-    for (let y = floorY; y >= 0; y -= tile) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(W, y);
-      ctx.stroke();
+    fctx.restore();
+  }
+
+  function drawSteam(t, amount) {
+    if (amount <= 0.002) return;
+    fctx.save();
+    for (let i = 0; i < 12; i++) {
+      const px = 360 + Math.sin(t * 0.5 + i * 1.7) * 230;
+      const py = 920 - ((t * 44 + i * 67) % 320);
+      const r = 120 + (i % 4) * 42;
+      const g = fctx.createRadialGradient(px, py, 2, px, py, r);
+      g.addColorStop(0, `rgba(255,255,255,${0.085 * amount})`);
+      g.addColorStop(0.5, `rgba(240,248,252,${0.055 * amount})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      fctx.fillStyle = g;
+      fctx.beginPath();
+      fctx.arc(px, py, r, 0, Math.PI * 2);
+      fctx.fill();
     }
+    fctx.restore();
+  }
 
-    // floor
-    const floor = ctx.createLinearGradient(0, floorY, 0, H);
-    floor.addColorStop(0, '#7d8b94');
-    floor.addColorStop(1, '#4e5b64');
-    ctx.fillStyle = floor;
-    ctx.fillRect(0, floorY, W, H - floorY + 1);
+  function drawRoomScene(t) {
+    // 0 - 0.8 fade in; she starts to rise at 0.8; dress falls from 2.7.
+    const lift = ease(seg(t, 0.8, 2.75));
+    const undress = ease(seg(t, 2.75, 4.25));
 
-    // fogged mirror and counter on left
-    const mx = W * 0.04;
-    const my = H * 0.18;
-    const mw = W * 0.22;
-    const mh = H * 0.34;
-    ctx.save();
-    const mg = ctx.createRadialGradient(mx + mw * 0.5, my + mh * 0.5, 4, mx + mw * 0.5, my + mh * 0.5, mw);
-    mg.addColorStop(0, 'rgba(235,241,244,0.95)');
-    mg.addColorStop(1, 'rgba(174,188,196,0.9)');
-    ctx.fillStyle = mg;
-    rrPath(mx, my, mw, mh, 24 * u);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-    ctx.lineWidth = 3 * u;
-    rrPath(mx, my, mw, mh, 24 * u);
-    ctx.stroke();
-    ctx.restore();
+    fctx.drawImage(roomBg, 0, 0);
 
-    // counter
-    ctx.fillStyle = '#e8ecee';
-    rrPath(mx - 4 * u, my + mh + 8 * u, mw + 8 * u, 60 * u, 10 * u);
-    ctx.fill();
-    ctx.fillStyle = '#c3ced5';
-    ctx.beginPath();
-    ctx.ellipse(mx + mw * 0.5, my + mh + 20 * u, mw * 0.28, 10 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // slow cinematic push in and dark overlay
+    const zoom = 1.03 + 0.03 * ease(seg(t, 0, 4.5));
+    fctx.save();
+    fctx.translate(360, 640);
+    fctx.scale(zoom, zoom);
+    fctx.translate(-360, -640);
+    fctx.globalAlpha = 0.55;
+    fctx.drawImage(roomBg, 0, 0);
+    fctx.restore();
 
-    // decorative hanging towel
-    ctx.fillStyle = '#f0f3f4';
-    rrPath(W * 0.05, H * 0.58, W * 0.11, H * 0.12, 8 * u);
-    ctx.fill();
+    fctx.fillStyle = 'rgba(6, 9, 14, 0.32)';
+    fctx.fillRect(0, 0, FILM_W, FILM_H);
 
-    // shower glass, silhouette, water
-    // shower rail and head
-    ctx.strokeStyle = 'rgba(99,110,118,0.7)';
-    ctx.lineWidth = 5 * u;
-    ctx.beginPath();
-    ctx.moveTo(gx + gw * 0.5, gy);
-    ctx.lineTo(gx + gw * 0.5, gy + 26 * u);
-    ctx.stroke();
-    ctx.fillStyle = '#aab6bd';
-    ctx.beginPath();
-    ctx.ellipse(gx + gw * 0.5, gy + 30 * u, 24 * u, 7 * u, 0, 0, Math.PI * 2);
-    ctx.fill();
+    const warm = fctx.createRadialGradient(520, 260, 20, 520, 260, 620);
+    warm.addColorStop(0, 'rgba(255, 219, 160, 0.14)');
+    warm.addColorStop(1, 'rgba(255, 219, 160, 0)');
+    fctx.fillStyle = warm;
+    fctx.fillRect(0, 0, FILM_W, FILM_H);
 
-    const waterOn = ease(seg(t, 5.8, 6.8)) * (1 - ease(seg(t, 16.8, 17.8)));
-    if (waterOn > 0.002) {
-      ctx.save();
-      ctx.strokeStyle = `rgba(216,236,250,${0.5 * waterOn})`;
-      ctx.lineWidth = Math.max(1.2, 2 * u);
-      ctx.lineCap = 'round';
-      for (let i = 0; i < 52; i++) {
-        const spread = (i / 52 - 0.5) * gw * 0.25;
-        const x = gx + gw * 0.5 + spread;
-        const phase = ((t * 2.0 + i * 0.41) % 1 + 1) % 1;
-        const y = gy + 30 * u + phase * (floorY - gy - 30 * u);
-        if (y > floorY - 4 * u) continue;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + spread * 0.08, y + 26 * u);
-        ctx.stroke();
+    const ax = bodyX;
+    const ay = 1180;
+    fctx.save();
+    fctx.translate(ax, ay - lift * 105);
+    const sx = 1 - 0.03 * lift;
+    const sy = 1 + 0.07 * lift;
+    fctx.scale(sx, sy);
+    fctx.translate(-ax, -ay);
+
+    if (undress <= 0.002) {
+      fctx.drawImage(personCanvas, 0, 0);
+    } else {
+      fctx.drawImage(skinCanvas, 0, 0);
+
+      // The real dress pixels slide down and off the body.
+      const fall = undress;
+      fctx.save();
+      fctx.globalAlpha = 1 - fall * 0.86;
+      fctx.translate(0, fall * 470);
+      fctx.translate(ax, 1080);
+      fctx.rotate(0.03 * fall);
+      fctx.translate(-ax, -1080);
+      fctx.drawImage(dressCanvas, 0, 0);
+      fctx.restore();
+
+      // Dress pile on the floor.
+      const pile = ease(seg(fall, 0.55, 1));
+      if (pile > 0.002) {
+        fctx.save();
+        fctx.globalAlpha = pile * 0.86;
+        fctx.translate(0, 1010);
+        fctx.scale(1, 0.16);
+        fctx.drawImage(dressCanvas, 0, 0);
+        fctx.restore();
       }
-      ctx.restore();
     }
+    fctx.restore();
 
-    drawShowerSilhouette(t, gx, gy, gw, gh, u, floorY);
+    // film grain
+    fctx.save();
+    fctx.globalAlpha = 0.25;
+    fctx.globalCompositeOperation = 'overlay';
+    fctx.drawImage(noiseCanvas, 0, 0, FILM_W, FILM_H);
+    fctx.restore();
+
+    const vg = fctx.createRadialGradient(360, 600, 220, 360, 640, 860);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.48)');
+    fctx.fillStyle = vg;
+    fctx.fillRect(0, 0, FILM_W, FILM_H);
+  }
+
+  function drawBathroomScene(t) {
+    const appear = ease(seg(t, 4.65, 5.35));
+    const water = ease(seg(t, 4.9, 5.7)) * (1 - ease(seg(t, 9.8, 10.5)));
+    const steam = ease(seg(t, 5.0, 6.0)) * (1 - ease(seg(t, 9.9, 10.6)));
+
+    fctx.drawImage(bathBg, 0, 0);
+
+    // warm shower light
+    const light = fctx.createRadialGradient(360, 90, 10, 360, 90, 900);
+    light.addColorStop(0, 'rgba(255, 248, 224, 0.20)');
+    light.addColorStop(1, 'rgba(255, 248, 224, 0)');
+    fctx.fillStyle = light;
+    fctx.fillRect(0, 0, FILM_W, FILM_H);
+
+    // The uncensored person, standing taller under the shower.
+    const ax = bodyX;
+    const ay = 1190;
+    const stretch = 0.96 + 0.22 * appear;
+
+    fctx.save();
+    fctx.globalAlpha = appear;
+    fctx.translate(ax, ay);
+    fctx.scale(0.92 - 0.02 * appear, stretch);
+    fctx.translate(-ax, -ay);
+    fctx.drawImage(skinCanvas, 0, 0);
+    fctx.restore();
+
+    // water on top of the body (no censor bars, no pixelation)
+    drawWater(t, water);
 
     // steam
-    const steam = ease(seg(t, 5.6, 6.8)) * (1 - ease(seg(t, 17.0, 18.2)));
-    if (steam > 0.002) {
-      ctx.save();
-      ctx.fillStyle = `rgba(255,255,255,${0.14 * steam})`;
-      for (let i = 0; i < 8; i++) {
-        const px = gx + gw * (0.1 + (i * 0.137) % 0.8) + Math.sin(t * 0.8 + i) * 14 * u;
-        const py = gy + gh * (0.4 + 0.5 * ((i * 0.27) % 1)) - ((t * 22 + i * 40) % 120) * u;
-        ctx.beginPath();
-        ctx.ellipse(px, py, 55 * u, 24 * u, 0, 0, Math.PI * 2);
-        ctx.fill();
+    drawSteam(t, steam * 1.25);
+
+    // highlight droplets on the tiles
+    if (water > 0.002) {
+      fctx.save();
+      fctx.fillStyle = `rgba(230,246,255,${0.24 * water})`;
+      for (let i = 0; i < 12; i++) {
+        const x = 70 + (i * 83) % 580;
+        const y = 320 + (i * 127) % 620;
+        fctx.beginPath();
+        fctx.arc(x, y, 2.4 + (i % 3), 0, Math.PI * 2);
+        fctx.fill();
       }
-      ctx.restore();
+      fctx.restore();
     }
 
-    // soft bathroom vignette
-    const vg = ctx.createRadialGradient(W * 0.62, H * 0.46, H * 0.1, W * 0.62, H * 0.46, H * 0.8);
+    // grain
+    fctx.save();
+    fctx.globalAlpha = 0.25;
+    fctx.globalCompositeOperation = 'overlay';
+    fctx.drawImage(noiseCanvas, 0, 0, FILM_W, FILM_H);
+    fctx.restore();
+
+    const vg = fctx.createRadialGradient(360, 560, 220, 360, 640, 880);
     vg.addColorStop(0, 'rgba(0,0,0,0)');
-    vg.addColorStop(1, 'rgba(0,0,0,0.28)');
-    ctx.fillStyle = vg;
-    ctx.fillRect(0, 0, W, H);
+    vg.addColorStop(1, 'rgba(0,0,0,0.44)');
+    fctx.fillStyle = vg;
+    fctx.fillRect(0, 0, FILM_W, FILM_H);
   }
 
-  function render(t, dt) {
-    const floorY = H * 0.73;
-    const u = Math.min(W / 390, H / 780);
+  function drawFilm(t) {
+    t = clamp(t, 0, FILM_DURATION);
+    fctx.save();
+    fctx.clearRect(0, 0, FILM_W, FILM_H);
 
-    // room / bathroom transition
-    if (t < 5.1) {
-      drawRoom(t, floorY, u);
+    if (!roomBg || !personCanvas || !skinCanvas || !dressCanvas || !bathBg) {
+      fctx.fillStyle = '#05060a';
+      fctx.fillRect(0, 0, FILM_W, FILM_H);
+      fctx.textAlign = 'center';
+      fctx.textBaseline = 'middle';
+      fctx.fillStyle = 'rgba(255,255,255,0.55)';
+      fctx.font = '600 28px "SF Arabic", -apple-system, system-ui, "Geeza Pro", Tahoma, sans-serif';
+      fctx.fillText('عکس را انتخاب کن', 360, 640);
+      fctx.restore();
+      return;
+    }
+
+    if (t < 4.7) {
+      drawRoomScene(t);
     } else {
-      drawBathroom(t, floorY, u);
+      drawBathroomScene(t);
     }
 
-    // steam/white flash between scenes
-    const flash = ease(seg(t, 4.6, 5.1)) * (1 - ease(seg(t, 5.1, 6.0)));
+    // white steamy flash between scenes
+    const flash = ease(seg(t, 4.25, 4.7)) * (1 - ease(seg(t, 4.7, 5.3)));
     if (flash > 0.002) {
-      ctx.fillStyle = `rgba(235,245,250,${flash})`;
-      ctx.fillRect(0, 0, W, H);
+      fctx.fillStyle = `rgba(242, 249, 253, ${flash})`;
+      fctx.fillRect(0, 0, FILM_W, FILM_H);
     }
 
-    // captions
-    const capY = H * 0.13;
-    const caps = [
-      ['از جاش بلند شد…', 0.7, 3.4],
-      ['لباس‌هاش رو درآورد…', 3.8, 5.4],
-      ['دوش گرفت…', 8.2, 12.4]
-    ];
-    for (const [text, s, e] of caps) {
-      const a = ease(seg(t, s, s + 0.5)) * (1 - ease(seg(t, e - 0.5, e)));
-      drawCaption(text, a, capY);
-    }
-
-    // blackout into the end card
-    const blackout = ease(seg(t, 18.1, 19.1));
-    if (blackout > 0.002) {
-      ctx.fillStyle = `rgba(4,6,10,${blackout})`;
-      ctx.fillRect(0, 0, W, H);
-    }
-
-    const endAmt = ease(seg(t, 18.8, 19.8)) * (1 - ease(seg(t, 21.3, 22)));
-    if (endAmt > 0.002) {
-      ctx.save();
-      ctx.globalAlpha = endAmt;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.shadowColor = 'rgba(0,0,0,0.7)';
-      ctx.shadowBlur = 18;
-      const titleSize = Math.min(52, W * 0.14);
-      ctx.font = `800 ${titleSize}px "SF Arabic", -apple-system, system-ui, "Geeza Pro", Tahoma, sans-serif`;
-      ctx.fillStyle = 'rgba(255,255,255,0.98)';
-      ctx.fillText('پایان', W / 2, H * 0.43);
-      const subSize = Math.max(14, Math.min(19, W * 0.045));
-      ctx.font = `500 ${subSize}px "SF Arabic", -apple-system, system-ui, "Geeza Pro", Tahoma, sans-serif`;
-      ctx.fillStyle = 'rgba(255,255,255,0.72)';
-      ctx.fillText('برای پخش دوباره، دکمه را لمس کنید', W / 2, H * 0.43 + titleSize * 1.05);
-      ctx.restore();
-    }
-
-    const fadeIn = 1 - ease(seg(t, 0, 0.9));
-    const fadeOut = ease(seg(t, 21.35, 22));
+    // fade in and out
+    const fadeIn = 1 - ease(seg(t, 0, 0.8));
+    const fadeOut = ease(seg(t, 10.35, 11.15));
     const fade = Math.max(fadeIn, fadeOut);
     if (fade > 0.002) {
-      ctx.fillStyle = `rgba(0,0,0,${fade})`;
-      ctx.fillRect(0, 0, W, H);
+      fctx.fillStyle = `rgba(0,0,0,${fade})`;
+      fctx.fillRect(0, 0, FILM_W, FILM_H);
     }
 
-    replayBtn.style.opacity = t > 18.6 ? '1' : '0';
-    replayBtn.style.pointerEvents = t > 18.6 ? 'auto' : 'none';
+    // end card
+    const end = ease(seg(t, 10.8, 11.4)) * (1 - ease(seg(t, 11.8, 12)));
+    if (end > 0.002) {
+      fctx.save();
+      fctx.globalAlpha = end;
+      fctx.textAlign = 'center';
+      fctx.textBaseline = 'middle';
+      fctx.shadowColor = 'rgba(0,0,0,0.75)';
+      fctx.shadowBlur = 18;
+      fctx.font = '800 54px "SF Arabic", -apple-system, system-ui, "Geeza Pro", Tahoma, sans-serif';
+      fctx.fillStyle = 'rgba(255,255,255,0.98)';
+      fctx.fillText('پایان', 360, 560);
+      fctx.font = '500 25px "SF Arabic", -apple-system, system-ui, "Geeza Pro", Tahoma, sans-serif';
+      fctx.fillStyle = 'rgba(255,255,255,0.76)';
+      fctx.fillText('از عکس واقعی — بدون سانسور', 360, 628);
+      fctx.restore();
+    }
+
+    fctx.restore();
   }
 
-  function frame(now) {
-    const elapsed = (now - startTime) / 1000;
-    const t = ((elapsed % DURATION) + DURATION) % DURATION;
-    let dt = t - lastT;
-    if (dt < 0 || dt > 0.1) dt = 1 / 60;
-    lastT = t;
-    render(t, dt);
-    requestAnimationFrame(frame);
-  }
-  requestAnimationFrame(frame);
+  // ---------------------------------------------------------------------------
+  // 5. Playback and video recording
+  // ---------------------------------------------------------------------------
 
-  replayBtn.addEventListener('click', () => {
-    startTime = performance.now();
-    lastT = 0;
+  function stopPlayback() {
+    cancelAnimationFrame(filmRaf);
+    playing = false;
+  }
+
+  function startPlayback(recordMode) {
+    if (!prepared) return;
+    stopPlayback();
+    if (!recordMode && recorder && recorder.state !== 'inactive') {
+      try { recorder.stop(); } catch (_) {}
+    }
+    playing = true;
+    filmStart = performance.now();
+    const step = now => {
+      const t = (now - filmStart) / 1000;
+      if (t >= FILM_DURATION) {
+        drawFilm(FILM_DURATION);
+        playing = false;
+        if (recording && recorder && recorder.state !== 'inactive') {
+          try { recorder.stop(); } catch (_) {}
+        }
+        if (!recording) setStatus('پایان — برای ساخت ویدیو «ساختن و ذخیره ویدیو» را بزن');
+        return;
+      }
+      drawFilm(t);
+      filmRaf = requestAnimationFrame(step);
+    };
+    filmRaf = requestAnimationFrame(step);
+  }
+
+  function downloadRecorded(chunks, type) {
+    const blob = new Blob(chunks, { type });
+    const ext = type.includes('mp4') ? 'mp4' : 'webm';
+    const filename = 'roya-uncensored.' + ext;
+    const url = URL.createObjectURL(blob);
+
+    dlLink.href = url;
+    dlLink.download = filename;
+    dlLink.textContent = ext === 'mp4' ? 'دانلود ویدیو (MP4)' : 'دانلود ویدیو';
+    dlLink.style.display = 'inline-block';
+
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  function recordAndPlay() {
+    if (!prepared || playing || recording) return;
+    cancelAnimationFrame(filmRaf);
+    drawFilm(0);
+
+    if (!window.MediaRecorder || !filmCanvas.captureStream) {
+      setStatus('مرورگر ضبط ویدیو را پشتیبانی نمی‌کند؛ فیلم پخش می‌شود');
+      startPlayback(false);
+      return;
+    }
+
+    let mime = '';
+    const options = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+    for (const m of options) {
+      if (window.MediaRecorder.isTypeSupported(m)) { mime = m; break; }
+    }
+
+    let stream;
+    try {
+      stream = filmCanvas.captureStream(30);
+    } catch (_) {
+      setStatus('مرورگر ضبط ویدیو را پشتیبانی نمی‌کند؛ فیلم پخش می‌شود');
+      startPlayback(false);
+      return;
+    }
+
+    try {
+      recorder = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined);
+    } catch (_) {
+      try {
+        recorder = new MediaRecorder(stream);
+        mime = recorder.mimeType || '';
+      } catch (err) {
+        setStatus('ضبط ویدیو در این مرورگر ممکن نشد؛ فیلم پخش می‌شود');
+        startPlayback(false);
+        return;
+      }
+    }
+
+    recordChunks = [];
+    recording = true;
+    dlLink.style.display = 'none';
+
+    recorder.ondataavailable = e => {
+      if (e.data && e.data.size) recordChunks.push(e.data);
+    };
+    recorder.onstop = () => {
+      if (!recording && !recordChunks.length) return;
+      recording = false;
+      clearTimeout(recordStopTimer);
+      if (recordChunks.length) {
+        const type = (recorder && recorder.mimeType) || mime || 'video/webm';
+        downloadRecorded(recordChunks, type);
+        setStatus('ویدیو ذخیره شد ✓ — اگر دانلود خودکار نشد، دکمهٔ سبز «دانلود ویدیو» را بزن');
+      } else {
+        setStatus('ضبط خالی شد؛ دوباره امتحان کن');
+      }
+    };
+
+    try {
+      recorder.start();
+    } catch (err) {
+      recording = false;
+      setStatus('ضبط ویدیو شروع نشد؛ فیلم پخش می‌شود');
+      startPlayback(false);
+      return;
+    }
+
+    setStatus('در حال ساخت ویدیو… صفحه را نبند');
+    startPlayback(true);
+
+    clearTimeout(recordStopTimer);
+    recordStopTimer = setTimeout(() => {
+      if (recorder && recorder.state !== 'inactive') {
+        try { recorder.stop(); } catch (_) {}
+      }
+    }, (FILM_DURATION + 0.25) * 1000);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6. Prepare the selected photo
+  // ---------------------------------------------------------------------------
+
+  function fallbackLayers(photo) {
+    // If the segmentation model cannot load, still build a film from the photo.
+    const pc = makeCanvas(FILM_W, FILM_H);
+    const pctx = pc.getContext('2d');
+    pctx.drawImage(photo, 0, 0);
+
+    const sc = makeCanvas(FILM_W, FILM_H);
+    const sctx = sc.getContext('2d');
+    sctx.drawImage(photo, 0, 0);
+
+    const dc = makeCanvas(FILM_W, FILM_H);
+    const dctx = dc.getContext('2d');
+    dctx.clearRect(0, 0, FILM_W, FILM_H);
+
+    bodyX = 450;
+    bodyTop = 150;
+    bodyBottom = 1200;
+    neckCut = 540;
+
+    return { person: pc, skin: sc, dress: dc };
+  }
+
+  function canvasFromImage(img) {
+    const c = makeCanvas(FILM_W, FILM_H);
+    const x = c.getContext('2d');
+    x.drawImage(img, 0, 0, FILM_W, FILM_H);
+    return c;
+  }
+
+  async function preparePhoto(image) {
+    prepared = false;
+    playing = false;
+    recording = false;
+    stopPlayback();
+    if (recorder && recorder.state !== 'inactive') {
+      try { recorder.stop(); } catch (_) {}
+    }
+    clearTimeout(recordStopTimer);
+    playBtn.disabled = true;
+    makeBtn.disabled = true;
+    dlLink.style.display = 'none';
+
+    setStatus('بریدن حاشیهٔ اسکرین‌شات…');
+    photoCanvas = cropScreenshot(image);
+    roomBg = makeBlurredPhoto(photoCanvas);
+    bathBg = makeBathroomBackground();
+    noiseCanvas = makeNoise();
+
+    // show the cropped photo immediately as a preview
+    fctx.fillStyle = '#000';
+    fctx.fillRect(0, 0, FILM_W, FILM_H);
+    fctx.drawImage(photoCanvas, 0, 0);
+
+    try {
+      const layers = await segmentPhoto(photoCanvas);
+      personCanvas = layers.person;
+      skinCanvas = layers.skin;
+      dressCanvas = layers.dress;
+    } catch (err) {
+      console.warn('BodyPix fallback:', err);
+      const layers = fallbackLayers(photoCanvas);
+      personCanvas = layers.person;
+      skinCanvas = layers.skin;
+      dressCanvas = layers.dress;
+      setStatus('جداسازی خودکار نشد؛ فیلم ساده از عکس ساخته شد');
+    }
+
+    prepared = true;
+    playBtn.disabled = false;
+    makeBtn.disabled = false;
+    if (!statusEl.textContent.includes('فیلم ساده')) {
+      setStatus('آماده است ✓ — «ساختن و ذخیره ویدیو» را بزن');
+    }
+    drawFilm(0);
+  }
+
+  function loadPhotoFile(file) {
+    if (!file) return;
+    setStatus('بارگیری عکس…');
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      preparePhoto(img).catch(err => {
+        console.warn(err);
+        setStatus('خطا در آماده‌سازی عکس: ' + (err && err.message ? err.message : ''));
+      });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      setStatus('عکس باز نشد؛ فایل عکس دیگری انتخاب کن');
+    };
+    img.src = url;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 7. Controls
+  // ---------------------------------------------------------------------------
+
+  pickBtn.addEventListener('click', () => {
+    fileInput.value = '';
+    fileInput.click();
+  });
+
+  fileInput.addEventListener('change', e => {
+    const file = e.target.files && e.target.files[0];
+    if (file) loadPhotoFile(file);
+  });
+
+  playBtn.addEventListener('click', () => {
+    if (!prepared || recording) return;
+    startPlayback(false);
+  });
+
+  makeBtn.addEventListener('click', () => {
+    recordAndPlay();
+  });
+
+  window.addEventListener('paste', e => {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          loadPhotoFile(file);
+          break;
+        }
+      }
+    }
+  });
+
+  // If the user pasted the screenshot into the clipboard, paste works too.
+  window.addEventListener('load', () => {
+    drawFilm(0);
   });
 })();
 </script>
