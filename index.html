@@ -238,6 +238,11 @@
         modelSelection: 0,
         selfieMode: false
       });
+      try {
+        await selfie.initialize();
+      } catch (err) {
+        throw new Error('بار شدن جداکننده ممکن نشد');
+      }
     }
 
     setStatus('جدا کردن سوژه از پس‌زمینه…');
