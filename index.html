@@ -345,7 +345,11 @@
     bodyX = (sumX / cnt) * 2;
     bodyTop = minY * 2;
     bodyBottom = maxY * 2;
-    neckCut = (minY + (maxY - minY) * 0.31) * 2;
+    // A full-body cutout has its neck near the top; a close portrait needs the
+    // cut a little lower so the face stays intact and only clothing is removed.
+    const cutAspect = (maxY - minY) / Math.max(1, maxX - minX);
+    const neckRatio = clamp(0.31 + (3 - cutAspect) * 0.1, 0.26, 0.5);
+    neckCut = (minY + (maxY - minY) * neckRatio) * 2;
 
     // Person cutout: the actual photo pixels, alpha from the soft mask.
     const pc = makeCanvas(FILM_W, FILM_H);
@@ -428,9 +432,9 @@
       }
       const luma = 0.299 * od[i] + 0.587 * od[i + 1] + 0.114 * od[i + 2];
       const shade = clamp(0.45 + 1.0 * (luma / 175), 0.3, 1.55);
-      od[i] = clamp(196 * shade + luma * 0.08, 0, 255);
-      od[i + 1] = clamp(44 * shade + luma * 0.03, 0, 255);
-      od[i + 2] = clamp(78 * shade + luma * 0.045, 0, 255);
+      od[i] = clamp(34 * shade + luma * 0.05, 0, 255);
+      od[i + 1] = clamp(150 * shade + luma * 0.06, 0, 255);
+      od[i + 2] = clamp(112 * shade + luma * 0.06, 0, 255);
       od[i + 3] = a;
     }
     octx.putImageData(oimg, 0, 0);
